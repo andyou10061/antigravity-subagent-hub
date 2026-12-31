@@ -10,6 +10,10 @@ English | [简体中文](./README.zh-CN.md)
 
 **Antigravity SubAgent Hub** lets Google Antigravity dispatch parallel read-only codebase audits, document summaries, and isolated write tasks to external CLI coding agents (Qoder, Codex, Claude Code, Gemini CLI, Cursor Agent, GitHub Copilot CLI, OpenCode, Kimi, Qwen Code, CodeBuddy, Aider, Cline, Goose, Amp, Pi, or **any custom CLI agent**) as well as direct OpenAI/Anthropic-compatible HTTP APIs—complete with a persistent per-conversation live status capsule right inside Antigravity's titlebar.
 
+<p align="center">
+  <img src="./docs/assets/hub-dashboard.png" alt="Antigravity SubAgent Hub Dashboard" width="100%" />
+</p>
+
 ---
 
 ## Features
@@ -32,6 +36,37 @@ English | [简体中文](./README.zh-CN.md)
   - **Doctor & Portable Backup**: One-click environment self-check (generates a sanitized Markdown report for GitHub Issues) and secret-free JSON export/import.
 - **Optional GNOME Topbar HUD (Linux)**
   - Optional `systemd --user` AppIndicator tray icon (`--with-hud`) showing live wave progress across workspaces.
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/assets/capsule-live.png" alt="Live Conversation Capsule in Antigravity Titlebar" width="100%" />
+      <br />
+      <sub><b>Persistent Per-Conversation Titlebar Capsule</b> — live progress, expandable task history, cancel &amp; clear</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/assets/hub-api-library.png" alt="Built-in cc-switch API Library" width="100%" />
+      <br />
+      <sub><b>Built-in API Library (17 Presets)</b> — one-click switching between official OAuth and custom endpoints</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/assets/hub-capsule-style.png" alt="Capsule Appearance and Token Settings" width="100%" />
+      <br />
+      <sub><b>Capsule Appearance &amp; Optional Token Display</b> — live preview, color presets, tint, radius &amp; scale</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/assets/hub-custom-agent.png" alt="Add Custom CLI Agent via Terminal or Form" width="100%" />
+      <br />
+      <sub><b>Add Any Custom CLI Agent</b> — 1-line terminal auto-sniffer (<code>subagent-hub-add</code>) or visual form</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 

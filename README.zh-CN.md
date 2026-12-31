@@ -10,6 +10,10 @@
 
 **Antigravity SubAgent Hub** 让 Google Antigravity 可以把代码库多文件调研、长日志/文档归纳、以及安全隔离的并行代码修改任务，自动分派给本机已安装的外部 CLI 编码代理（Qoder、Codex、Claude Code、Gemini CLI、Cursor Agent、GitHub Copilot CLI、OpenCode、Kimi、Qwen Code、CodeBuddy、Aider、Cline、Goose、Amp、Pi 或**任意自定义 CLI Agent**）以及直连 OpenAI / Anthropic 兼容 API；并在发起任务的对话标题栏提供**常驻可展开的实时进度胶囊**。
 
+<p align="center">
+  <img src="./docs/assets/hub-dashboard.png" alt="Antigravity SubAgent Hub 主控制台" width="100%" />
+</p>
+
 ---
 
 ## 核心功能
@@ -34,6 +38,37 @@
   - **一键自检 (Doctor) & 无密钥导入导出**：一键检查本机环境并复制脱敏 Markdown 诊断报告（方便提 Issue）；支持导出/导入不含任何 API Key 的配置 JSON。
 - **可选 GNOME 顶栏状态指示器（Linux）**
   - 安装时加 `--with-hud` 可启用可选 `systemd --user` 顶栏进度指示器。
+
+---
+
+## 界面预览
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/assets/capsule-live.png" alt="Antigravity 标题栏对话级常驻胶囊" width="100%" />
+      <br />
+      <sub><b>对话级常驻标题栏胶囊</b> — 实时进度、展开查看任务明细、取消与清空记录，跨对话严格隔离</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/assets/hub-api-library.png" alt="内置 cc-switch 级 API 配置库" width="100%" />
+      <br />
+      <sub><b>内置 API 配置库（17 个预设）</b> — 一键切换官方登录与国内外主流/中转 API 端点</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/assets/hub-capsule-style.png" alt="胶囊外观与 Token 显示设置" width="100%" />
+      <br />
+      <sub><b>胶囊外观与可选 Token 用量</b> — 实时预览、配色预设、背景浓度、圆角与尺寸自定义</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/assets/hub-custom-agent.png" alt="终端一键添加与自定义 CLI Agent" width="100%" />
+      <br />
+      <sub><b>极简添加任意自定义 CLI Agent</b> — 终端一行命令自动探测（<code>subagent-hub-add</code>）或图形表单</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
