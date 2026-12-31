@@ -369,6 +369,26 @@ class PlatformCompatTestCase(unittest.TestCase):
         self.assertIn("line2-中文", (repo / "hello.txt").read_text(encoding="utf-8"))
         self.assertTrue((repo / "added.txt").is_file())
 
+    def test_doctor_secrets_and_terminal_add_cmd_platform_aware(self) -> None:
+        import config_store
+        import hub_server
+
+        importlib.reload(config_store)
+        importlib.reload(hub_server)
+
+        config_store.set_provider_secret("codex", "sk-test-secret-value-123456")
+        ui_state = hub_server._build_hub_ui_state()
+        if platform_utils.IS_WINDOWS:
+            self.assertIn("subagent-hub-add.cmd", ui_state["terminal_add_cmd"])
+        else:
+            self.assertIn("subagent-hub-add", ui_state["terminal_add_cmd"])
+            self.assertNotIn(".cmd", ui_state["terminal_add_cmd"])
+
+        doc = asyncio.run(hub_server.hub_run_doctor())
+        self.assertTrue(doc.structured_content["ok"])
+        sec_chk = next(c for c in doc.structured_content["checks"] if c["name"] == "Config & Secrets Storage")
+        self.assertEqual(sec_chk["status"], "ok", sec_chk)
+
 
 if __name__ == "__main__":
     unittest.main()
