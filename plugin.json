@@ -1,0 +1,12 @@
+{
+  "name": "subagent-hub",
+  "displayName": "SubAgent Hub",
+  "version": "1.0.0",
+  "description": "Multi-vendor external sub-agent hub for Antigravity (Linux & macOS): connect 16+ CLI Agents or custom CLIs, one-click cc-switch API profiles, Git Worktree write isolation, and a persistent per-conversation live capsule.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open SubAgent Hub to scan local CLI agents and enable models",
+    "Run a parallel read-only codebase audit using enabled sub-agents",
+    "Check running sub-agent jobs, active write locks, and pending worktree patches"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "command": "node",
+  "args": [
+    "main.mjs"
+  ],
+  "restart_policy": "always",
+  "display_name": "SubAgent Hub 对话胶囊",
+  "description": "监听 SubAgent Hub 本机任务状态，仅在发起任务的对话标题栏显示可展开的多厂商子代理实时胶囊。",
+  "env": {
+    "NODE_USE_ENV_PROXY": "0"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "subagent-hub-router": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 -S \"${PLUGIN_ROOT:-$HOME/.gemini/config/plugins/subagent-hub}/hooks/pre_invocation_hook.py\"",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(call_mcp_tool|mcp_tool|mcp_subagent-hub_hub_.*)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -S \"${PLUGIN_ROOT:-$HOME/.gemini/config/plugins/subagent-hub}/hooks/associate_chat.py\"",
+            "timeout": 4
+          }
+        ]
+      }
+    ]
+  }
+}

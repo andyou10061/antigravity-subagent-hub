@@ -1,0 +1,26 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node / UI build deps
+ui/node_modules/
+npm-debug.log*
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local runtime / user secrets (never commit!)
+*.tmp*
+config.json
+secrets.json
+state.json
+chat_history/
+logs/
+patches/
+worktrees/

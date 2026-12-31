@@ -1,0 +1,15 @@
+[Unit]
+Description=SubAgent Hub 进度 · GNOME AppIndicator
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.gemini/config/plugins/subagent-hub/hud/topbar_hud.py
+Restart=on-failure
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+PassEnvironment=DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS QT_QPA_PLATFORM
+
+[Install]
+WantedBy=graphical-session.target
