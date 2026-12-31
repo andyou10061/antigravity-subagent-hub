@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import tempfile
@@ -23,6 +22,15 @@ from config_store import (
     get_api_profile_secret_status,
     get_provider_secret,
     get_provider_secret_status,
+)
+from platform_utils import (
+    extra_bin_dirs,
+    find_executable_in_dir,
+    prepare_exec_command,
+    resolve_explicit_binary,
+    split_cli_args,
+    subprocess_no_window_kwargs,
+    terminate_process_tree_sync,
 )
 
 
@@ -513,12 +521,7 @@ QODER_MODEL_ALIASES: dict[str, str] = {
 }
 
 
-_EXTRA_BIN_DIRS = (
-    Path.home() / ".local" / "bin",
-    Path.home() / ".npm-global" / "bin",
-    Path("/opt/homebrew/bin"),
-    Path("/usr/local/bin"),
-)
+_EXTRA_BIN_DIRS = extra_bin_dirs()
 
 _SENSITIVE_ENV_DENY = frozenset({
     "AWS_SECRET_ACCESS_KEY",
@@ -541,6 +544,8 @@ def _build_child_env(provider_id: str) -> dict[str, str]:
         env.pop("GH_TOKEN", None)
         env.pop("GITHUB_TOKEN", None)
     env.setdefault("NO_COLOR", "1")
+    env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
     return env
 
 
@@ -554,25 +559,27 @@ def resolve_binary(
         return None
     custom = str((settings or {}).get("binary_path") or "").strip()
     if custom:
-        expanded = os.path.expanduser(custom)
-        if os.path.isfile(expanded) and os.access(expanded, os.X_OK):
-            return expanded
-        found = shutil.which(expanded)
+        explicit = resolve_explicit_binary(custom)
+        if explicit:
+            return explicit
+        found = shutil.which(os.path.expanduser(custom))
         if found:
             return found
         return None
+    search_dirs = extra_bin_dirs()
     for cand in meta.binary_candidates:
-        if os.path.sep in cand:
-            if os.path.isfile(cand) and os.access(cand, os.X_OK):
-                return cand
+        if os.path.sep in cand or (os.path.altsep and os.path.altsep in cand):
+            explicit = resolve_explicit_binary(cand)
+            if explicit:
+                return explicit
         else:
             found = shutil.which(cand)
             if found:
                 return found
-            for d in _EXTRA_BIN_DIRS:
-                full = d / cand
-                if full.is_file() and os.access(str(full), os.X_OK):
-                    return str(full)
+            for d in search_dirs:
+                hit = find_executable_in_dir(d, cand)
+                if hit:
+                    return hit
     return None
 
 
@@ -597,10 +604,30 @@ def _run_cmd_sync(
     env: dict[str, str] | None = None,
     cwd: str | None = None,
 ) -> tuple[int, str, str]:
+    exec_cmd = prepare_exec_command(cmd)
+    proc: subprocess.Popen[str] | None = None
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd)
-        return res.returncode, res.stdout.strip(), res.stderr.strip()
+        proc = subprocess.Popen(
+            exec_cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            cwd=cwd,
+            **subprocess_no_window_kwargs(),
+        )
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode, (out or "").strip(), (err or "").strip()
     except subprocess.TimeoutExpired:
+        if proc is not None:
+            terminate_process_tree_sync(proc.pid)
+            try:
+                proc.communicate(timeout=2.0)
+            except Exception:
+                pass
         return 124, "", f"命令超时 ({timeout}s)"
     except FileNotFoundError:
         return 127, "", f"未找到命令: {cmd[0]}"
@@ -1388,7 +1415,7 @@ def build_subprocess_invocation(
                 env["ANTHROPIC_API_KEY"] = bound_key
         tmpl = str(spec.get("args_template") or "-p {prompt}").strip()
         try:
-            raw_parts = shlex.split(tmpl)
+            raw_parts = split_cli_args(tmpl)
         except ValueError as exc:
             return [], {}, f"自定义 Agent 参数模板语法错误: {exc}"
 
@@ -1398,11 +1425,11 @@ def build_subprocess_invocation(
 
         cmd = [binary]
         if model and model_flag and not has_model_ph:
-            cmd.extend(shlex.split(model_flag))
+            cmd.extend(split_cli_args(model_flag))
             cmd.append(model)
         if mode == "write" and str(spec.get("write_args") or "").strip():
             try:
-                cmd.extend(shlex.split(str(spec["write_args"])))
+                cmd.extend(split_cli_args(str(spec["write_args"])))
             except ValueError:
                 pass
         for part in raw_parts:

@@ -29,7 +29,8 @@ done
 
 OS_NAME="$(uname -s)"
 if [ "$OS_NAME" != "Linux" ] && [ "$OS_NAME" != "Darwin" ]; then
-  echo "Error: Antigravity SubAgent Hub v1.0 currently supports Linux and macOS (detected: $OS_NAME)." >&2
+  echo "Error: install.sh is for Linux and macOS (detected: $OS_NAME)." >&2
+  echo "On Windows, please run PowerShell:  .\\install.ps1" >&2
   exit 1
 fi
 

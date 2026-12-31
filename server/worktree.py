@@ -13,15 +13,19 @@ Design:
 
 from __future__ import annotations
 
-import fcntl
 import os
-import shutil
 import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from platform_utils import (
+    IS_WINDOWS,
+    exclusive_file_lock,
+    rmtree_force,
+    subprocess_no_window_kwargs,
+)
 from state_store import CACHE_DIR
 
 WORKTREES_DIR = CACHE_DIR / "worktrees"
@@ -47,10 +51,14 @@ class WorktreeSession:
 
 
 def _git(cwd: Path | str, args: list[str], timeout: float = 15.0) -> subprocess.CompletedProcess[bytes]:
+    prefix = ["git", "-c", "core.quotepath=false"]
+    if IS_WINDOWS:
+        prefix.extend(["-c", "core.longpaths=true"])
     return subprocess.run(
-        ["git", "-C", str(cwd), *args],
+        [*prefix, "-C", str(cwd), *args],
         capture_output=True,
         timeout=timeout,
+        **subprocess_no_window_kwargs(),
     )
 
 
@@ -90,7 +98,7 @@ def create_worktree(
     ensure_worktree_dirs()
     wt_root = (WORKTREES_DIR / job_id).resolve()
     if wt_root.exists():
-        shutil.rmtree(wt_root, ignore_errors=True)
+        rmtree_force(wt_root)
 
     # Check whether main working tree has uncommitted changes (informational warning)
     st = _git(git_root, ["status", "--porcelain"], timeout=5.0)
@@ -99,7 +107,7 @@ def create_worktree(
     add = _git(git_root, ["worktree", "add", "--detach", str(wt_root), "HEAD"], timeout=30.0)
     if add.returncode != 0:
         err = add.stderr.decode("utf-8", errors="replace").strip() or add.stdout.decode("utf-8", errors="replace").strip()
-        shutil.rmtree(wt_root, ignore_errors=True)
+        rmtree_force(wt_root)
         return None, f"创建 Git Worktree 失败: {err[:240]}"
 
     effective_cwd = (wt_root / rel_subpath).resolve()
@@ -136,7 +144,7 @@ def remove_worktree(git_root: Path, wt_root: Path) -> None:
     except Exception:
         pass
     if wt_root.exists():
-        shutil.rmtree(wt_root, ignore_errors=True)
+        rmtree_force(wt_root)
     try:
         _git(git_root, ["worktree", "prune"], timeout=10.0)
     except Exception:
@@ -228,22 +236,18 @@ def apply_saved_patch(git_root: str, patch_path: str) -> tuple[bool, str]:
 
     ensure_worktree_dirs()
     lock_file = CACHE_DIR / "git_apply.lock"
-    with lock_file.open("a+", encoding="utf-8") as lfh:
-        fcntl.flock(lfh.fileno(), fcntl.LOCK_EX)
-        try:
-            chk = _git(git_root, ["apply", "--check", "--whitespace=nowarn", str(pfile)], timeout=15.0)
-            if chk.returncode != 0:
-                err = chk.stderr.decode("utf-8", errors="replace").strip() or "补丁与主工作区存在冲突"
-                return False, f"补丁预检冲突（主工作区未做任何改动）：{err[:400]}"
+    with exclusive_file_lock(lock_file):
+        chk = _git(git_root, ["apply", "--check", "--whitespace=nowarn", str(pfile)], timeout=15.0)
+        if chk.returncode != 0:
+            err = chk.stderr.decode("utf-8", errors="replace").strip() or "补丁与主工作区存在冲突"
+            return False, f"补丁预检冲突（主工作区未做任何改动）：{err[:400]}"
 
-            app = _git(git_root, ["apply", "--whitespace=nowarn", str(pfile)], timeout=15.0)
-            if app.returncode != 0:
-                err = app.stderr.decode("utf-8", errors="replace").strip() or "应用补丁失败"
-                return False, f"应用补丁失败：{err[:400]}"
+        app = _git(git_root, ["apply", "--whitespace=nowarn", str(pfile)], timeout=15.0)
+        if app.returncode != 0:
+            err = app.stderr.decode("utf-8", errors="replace").strip() or "应用补丁失败"
+            return False, f"应用补丁失败：{err[:400]}"
 
-            return True, "已成功将隔离写入的改动合入主工作区"
-        finally:
-            fcntl.flock(lfh.fileno(), fcntl.LOCK_UN)
+        return True, "已成功将隔离写入的改动合入主工作区"
 
 
 def discard_saved_patch(patch_path: str | None) -> bool:
@@ -271,6 +275,8 @@ def prune_stale_worktrees(active_job_ids: set[str], max_age_sec: float = 3600.0)
             age = now - entry.stat().st_mtime
         except OSError:
             age = max_age_sec + 1
+        if age < max_age_sec:
+            continue
         # Try reading `.git` gitdir pointer to prune from parent repo cleanly
         git_file = entry / ".git"
         parent_repo: Path | None = None
@@ -287,6 +293,6 @@ def prune_stale_worktrees(active_job_ids: set[str], max_age_sec: float = 3600.0)
         if parent_repo and parent_repo.is_dir():
             remove_worktree(parent_repo, entry)
         else:
-            shutil.rmtree(entry, ignore_errors=True)
+            rmtree_force(entry)
         cleaned += 1
     return cleaned

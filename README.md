@@ -1,10 +1,10 @@
 # Antigravity SubAgent Hub
 
-> Multi-vendor external sub-agent orchestration plugin for **Google Antigravity** (Linux & macOS).
+> Multi-vendor external sub-agent orchestration plugin for **Google Antigravity** (Linux, macOS & Windows).
 
 English | [简体中文](./README.zh-CN.md)
 
-[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-blue)](#installation)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows%20(Beta)-blue)](#installation)
 [![Python](https://img.shields.io/badge/python-%3E%3D3.11-green)](#requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](./LICENSE)
 
@@ -22,7 +22,7 @@ English | [简体中文](./README.zh-CN.md)
   - Built-in adapters for **Qoder CLI (CN)**, **Codex CLI**, **Claude Code**, **Gemini CLI**, **Cursor Agent CLI**, **GitHub Copilot CLI**, **OpenCode**, **Kimi Code CLI**, **Qwen Code**, **CodeBuddy CLI**, **Aider**, **Cline CLI**, **Goose CLI**, **Amp CLI**, **Pi Coding Agent**, and **Direct HTTP API (OpenAI & Anthropic)**.
   - **Add any custom CLI Agent** either via the 1-line terminal helper (`bin/subagent-hub-add "<agent-command>"`, which auto-sniffs `--help` flags) or via the visual form in the sidebar.
 - **Built-in `cc-switch` Style API Library & Browser OAuth Login**
-  - Switch any supported CLI Agent between **Official Browser Login** (Linux `xdg-open`/desktop terminal & macOS `open`/`Terminal.app`) and **17 official/mainstream API presets** (OpenAI, Anthropic, Google Gemini, OpenRouter, OpenCode Zen, xAI, DeepSeek, Baidu Qianfan, Alibaba DashScope, Zhipu GLM, Moonshot Kimi, MiniMax, Volcengine Ark, SiliconFlow, Ollama, LM Studio, or custom endpoints).
+  - Switch any supported CLI Agent between **Official Browser Login** (Linux `xdg-open`/desktop terminal, macOS `open`/`Terminal.app`, Windows Terminal / PowerShell / CMD) and **17 official/mainstream API presets** (OpenAI, Anthropic, Google Gemini, OpenRouter, OpenCode Zen, xAI, DeepSeek, Baidu Qianfan, Alibaba DashScope, Zhipu GLM, Moonshot Kimi, MiniMax, Volcengine Ark, SiliconFlow, Ollama, LM Studio, or custom endpoints).
 - **Persistent Conversation-Scoped Live Capsule**
   - Appears inside Antigravity's titlebar **only for the conversation that spawned sub-agents**—hides immediately when switching chats and restores automatically when returning.
   - Once a conversation uses a sub-agent, all sub-agent tasks in that chat are permanently saved in `~/.config/subagent-hub/chat_history/<chat_id>.json`.
@@ -72,7 +72,7 @@ English | [简体中文](./README.zh-CN.md)
 
 ## Requirements
 
-- **OS**: Linux or macOS (Windows native support is planned for v1.1+)
+- **OS**: Linux, macOS, or Windows 10/11 (**Beta** — verified via GitHub Actions `windows-latest` CI; feedback welcome on Windows desktop capsule & CLI edge cases)
 - **Python**: `>= 3.11`
 - **Node.js**: `>= 22` (used by Antigravity's sidecar runtime for the conversation capsule)
 - **Git**: Recommended for file-change auditing and Git Worktree write isolation
@@ -80,6 +80,8 @@ English | [简体中文](./README.zh-CN.md)
 ---
 
 ## Installation
+
+### Linux & macOS
 
 ```bash
 git clone https://github.com/andyou10061/antigravity-subagent-hub.git
@@ -93,6 +95,16 @@ On **Linux (GNOME)**, if you also want the optional system topbar indicator:
 ./install.sh --with-hud
 ```
 
+### Windows (PowerShell 5.1+ / 7+)
+
+```powershell
+git clone https://github.com/andyou10061/antigravity-subagent-hub.git
+cd antigravity-subagent-hub
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+> **Windows paths**: Config & secrets are stored in `%APPDATA%\subagent-hub`, and runtime state/logs/worktrees in `%LOCALAPPDATA%\subagent-hub` (overridable via `SUBAGENT_HUB_CONFIG_DIR` / `SUBAGENT_HUB_CACHE_DIR`).
+
 Then:
 1. Open **Google Antigravity** → **Plugins Manager** → enable **SubAgent Hub**.
 2. Open **SubAgent Hub** from the sidebar.
@@ -100,6 +112,7 @@ Then:
 
 ### Adding Any Custom CLI Agent via Terminal
 
+Linux / macOS:
 ```bash
 # Auto-detect flags from --help and register immediately:
 ~/.gemini/config/plugins/subagent-hub/bin/subagent-hub-add "pi"
@@ -112,13 +125,26 @@ Then:
 ~/.gemini/config/plugins/subagent-hub/bin/subagent-hub-add --remove <id>
 ```
 
+Windows (PowerShell / CMD):
+```powershell
+& "$env:USERPROFILE\.gemini\config\plugins\subagent-hub\bin\subagent-hub-add.cmd" "pi"
+& "$env:USERPROFILE\.gemini\config\plugins\subagent-hub\bin\subagent-hub-add.cmd" --list
+```
+
 ---
 
 ## Uninstall
 
+Linux / macOS:
 ```bash
 ./uninstall.sh          # Removes plugin only (preserves ~/.config/subagent-hub)
 ./uninstall.sh --purge  # Removes plugin + all local config, secrets, history, and cache
+```
+
+Windows (PowerShell):
+```powershell
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1         # Removes plugin only
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -Purge  # Also removes %APPDATA% & %LOCALAPPDATA% data
 ```
 
 ---
@@ -131,21 +157,24 @@ antigravity-subagent-hub/
 ├── mcp_config.json          # MCP server entrypoint
 ├── hooks.json               # PreInvocation router + PreToolUse conversation binding
 ├── bin/
-│   ├── run-server.sh        # Isolated virtualenv MCP launcher
-│   ├── subagent-hub-add     # Terminal quick-add wrapper
+│   ├── run-server.sh        # Isolated virtualenv MCP launcher (Linux & macOS)
+│   ├── run-server.cmd       # Isolated virtualenv MCP launcher (Windows)
+│   ├── subagent-hub-add     # Terminal quick-add wrapper (Linux & macOS)
+│   ├── subagent-hub-add.cmd # Terminal quick-add wrapper (Windows CMD / PowerShell)
 │   └── add_agent.py         # Cross-platform CLI custom-agent wizard & auto-sniffer
 ├── server/
+│   ├── platform_utils.py    # Cross-platform locks, Win32 PID checks, process-tree kill, .cmd unwrapping
 │   ├── hub_server.py        # MCP tools & MCP App host (subagent_* + hub_*)
-│   ├── manager.py           # Process-group runner, token/credit parser, circuit breakers
+│   ├── manager.py           # Process-group/tree runner, token/credit parser, circuit breakers
 │   ├── providers.py         # 16 built-in Agent adapters + custom template engine
 │   ├── api_presets.py       # 17 official & mainstream OpenAI/Anthropic API presets
-│   ├── oauth_launcher.py    # Linux & macOS browser OAuth / terminal launcher
+│   ├── oauth_launcher.py    # Linux, macOS & Windows browser OAuth / terminal launcher
 │   ├── config_store.py      # Atomic config, 0600 secrets, auto rules/AGENTS.md sync
 │   ├── state_store.py       # Atomic runtime state + persistent chat_history/<chat>.json
 │   ├── worktree.py          # Ephemeral Git Worktree isolation + locked patch apply
 │   └── hub.html             # Pre-built self-contained MCP App bundle
 ├── sidecars/capsule/
-│   ├── main.mjs             # Conversation-scoped CDP bridge (Linux & macOS)
+│   ├── main.mjs             # Conversation-scoped CDP bridge (Linux, macOS & Windows)
 │   └── capsule.js           # Shadow-DOM titlebar pill, token badge, cancel & clear actions
 ├── ui/                      # TypeScript + esbuild source for server/hub.html
 ├── hud/                     # Optional Linux GNOME AppIndicator topbar HUD

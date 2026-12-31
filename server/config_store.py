@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import copy
-import fcntl
 import json
 import os
 import re
@@ -13,13 +12,17 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from platform_utils import (
+    IS_WINDOWS,
+    atomic_replace,
+    default_config_dir,
+    exclusive_file_lock,
+)
+
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_RULES_PATH = PLUGIN_ROOT / "rules" / "AGENTS.md"
 
-CONFIG_DIR = Path(
-    os.environ.get("SUBAGENT_HUB_CONFIG_DIR")
-    or (Path.home() / ".config" / "subagent-hub")
-).expanduser()
+CONFIG_DIR = default_config_dir()
 CONFIG_PATH = CONFIG_DIR / "config.json"
 SECRETS_PATH = CONFIG_DIR / "secrets.json"
 CONFIG_LOCK_PATH = CONFIG_DIR / "config.lock"
@@ -484,11 +487,19 @@ def _atomic_write_text(path: Path, text: str, mode: int = 0o644) -> None:
         except OSError:
             pass
         raise
-    os.replace(tmp, path)
     try:
-        os.chmod(path, mode)
-    except OSError:
-        pass
+        atomic_replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    if not IS_WINDOWS:
+        try:
+            os.chmod(path, mode)
+        except OSError:
+            pass
 
 
 def _atomic_write_json(path: Path, data: dict[str, Any], mode: int = 0o600) -> None:
@@ -644,21 +655,17 @@ def read_config() -> dict[str, Any]:
 
 def mutate_config(mutator: Callable[[dict[str, Any]], Any]) -> tuple[dict[str, Any], Any]:
     ensure_config_dir()
-    with CONFIG_LOCK_PATH.open("a+", encoding="utf-8") as lfh:
-        fcntl.flock(lfh.fileno(), fcntl.LOCK_EX)
-        try:
-            cfg = read_config()
-            result = mutator(cfg)
-            cfg["schema_version"] = 5
-            cfg["policy"] = _normalize_policy(cfg.get("policy"))
-            cfg["ui"] = normalize_ui_settings(cfg.get("ui"))
-            cfg["capsule"] = normalize_capsule_settings(cfg.get("capsule"))
-            cfg["updated_at"] = time.time()
-            _atomic_write_json(CONFIG_PATH, cfg, mode=0o600)
-            sync_plugin_rules(cfg)
-            return cfg, result
-        finally:
-            fcntl.flock(lfh.fileno(), fcntl.LOCK_UN)
+    with exclusive_file_lock(CONFIG_LOCK_PATH):
+        cfg = read_config()
+        result = mutator(cfg)
+        cfg["schema_version"] = 5
+        cfg["policy"] = _normalize_policy(cfg.get("policy"))
+        cfg["ui"] = normalize_ui_settings(cfg.get("ui"))
+        cfg["capsule"] = normalize_capsule_settings(cfg.get("capsule"))
+        cfg["updated_at"] = time.time()
+        _atomic_write_json(CONFIG_PATH, cfg, mode=0o600)
+        sync_plugin_rules(cfg)
+        return cfg, result
 
 
 def _read_secrets_raw() -> dict[str, str]:
@@ -703,17 +710,13 @@ def get_api_profile_secret_status(api_profile_id: str) -> dict[str, Any]:
 
 def set_provider_secret(provider_id: str, secret: str | None) -> None:
     ensure_config_dir()
-    with CONFIG_LOCK_PATH.open("a+", encoding="utf-8") as lfh:
-        fcntl.flock(lfh.fileno(), fcntl.LOCK_EX)
-        try:
-            data = _read_secrets_raw()
-            if secret and secret.strip():
-                data[provider_id] = secret.strip()
-            else:
-                data.pop(provider_id, None)
-            _atomic_write_json(SECRETS_PATH, data, mode=0o600)
-        finally:
-            fcntl.flock(lfh.fileno(), fcntl.LOCK_UN)
+    with exclusive_file_lock(CONFIG_LOCK_PATH):
+        data = _read_secrets_raw()
+        if secret and secret.strip():
+            data[provider_id] = secret.strip()
+        else:
+            data.pop(provider_id, None)
+        _atomic_write_json(SECRETS_PATH, data, mode=0o600)
 
 
 def set_api_profile_secret(api_profile_id: str, secret: str | None) -> None:

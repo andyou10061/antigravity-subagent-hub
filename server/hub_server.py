@@ -9,7 +9,6 @@ import json
 import logging
 import os
 import platform
-import shlex
 import shutil
 import subprocess
 import sys
@@ -57,6 +56,13 @@ from config_store import (  # noqa: E402
 )
 from manager import HubManager  # noqa: E402
 from oauth_launcher import start_browser_login  # noqa: E402
+from platform_utils import (  # noqa: E402
+    IS_WINDOWS,
+    prepare_exec_command,
+    resolve_antigravity_port_file,
+    split_cli_args,
+    subprocess_no_window_kwargs,
+)
 from providers import (  # noqa: E402
     PROVIDERS,
     get_provider_meta,
@@ -174,15 +180,16 @@ def _build_hub_ui_state() -> dict[str, Any]:
         item["agent_capability_desc"] = facts[5]
         item["circuit_breaker"] = _compute_cb_view(cbs, pid)
         profiles_list.append(item)
-    add_cli_path = PLUGIN_ROOT / "bin" / "subagent-hub-add"
+    add_cli_name = "subagent-hub-add.cmd" if IS_WINDOWS else "subagent-hub-add"
+    add_cli_path = PLUGIN_ROOT / "bin" / add_cli_name
     try:
-        rel_home = "~/" + str(add_cli_path.relative_to(Path.home()))
+        rel_home = ("~\\" if IS_WINDOWS else "~/") + str(add_cli_path.relative_to(Path.home()))
     except ValueError:
         rel_home = str(add_cli_path)
     return {
         "ok": True,
         "plugin_root": str(PLUGIN_ROOT),
-        "terminal_add_cmd": f'{rel_home} ""',
+        "terminal_add_cmd": f'"{rel_home}" ""' if IS_WINDOWS and " " in rel_home else f'{rel_home} ""',
         "terminal_add_bin": rel_home,
         "policy": _normalize_policy(cfg.get("policy")),
         "ui": normalize_ui_settings(cfg.get("ui")),
@@ -448,7 +455,7 @@ async def hub_start_browser_login(provider_id: str) -> types.CallToolResult:
     custom_args: list[str] | None = None
     if meta.is_custom and meta.custom_spec and meta.custom_spec.get("login_command"):
         try:
-            custom_args = shlex.split(str(meta.custom_spec["login_command"]))
+            custom_args = split_cli_args(str(meta.custom_spec["login_command"]))
         except ValueError:
             custom_args = []
     res = await start_browser_login(provider_id, binary, extra_env=extra_env, custom_login_args=custom_args)
@@ -918,7 +925,7 @@ async def hub_save_custom_provider(
     if not clean_bin:
         return types.CallToolResult(content=[], structured_content={"ok": False, "error": "请填写可执行命令名或绝对路径。"})
     try:
-        shlex.split(args_template.strip() or "-p {prompt}")
+        split_cli_args(args_template.strip() or "-p {prompt}")
     except ValueError as exc:
         return types.CallToolResult(content=[], structured_content={"ok": False, "error": f"参数模板语法错误: {exc}"})
 
@@ -1096,7 +1103,15 @@ async def hub_import_config(
 
 def _run_ver_sync(cmd: list[str]) -> str:
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=3.0)
+        r = subprocess.run(
+            prepare_exec_command(cmd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3.0,
+            **subprocess_no_window_kwargs(),
+        )
         out = (r.stdout or r.stderr or "").strip()
         return out.splitlines()[0][:80] if out else ""
     except Exception:
@@ -1148,11 +1163,7 @@ async def hub_run_doctor() -> types.CallToolResult:
     })
 
     # 4. Antigravity DevToolsActivePort (needed by capsule)
-    if sys.platform == "darwin":
-        port_file = Path.home() / "Library" / "Application Support" / "Antigravity" / "DevToolsActivePort"
-    else:
-        xdg = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-        port_file = Path(xdg) / "Antigravity" / "DevToolsActivePort"
+    port_file = resolve_antigravity_port_file()
     checks.append({
         "name": "Antigravity Capsule Bridge",
         "status": "ok" if port_file.is_file() else "warn",
@@ -1163,9 +1174,13 @@ async def hub_run_doctor() -> types.CallToolResult:
     sec_status = "ok"
     sec_detail = "No local API secrets stored yet"
     if SECRETS_PATH.is_file():
-        mode = SECRETS_PATH.stat().st_mode & 0o777
-        sec_status = "ok" if mode == 0o600 else "warn"
-        sec_detail = f"secrets.json mode={oct(mode)} (expected 0o600)"
+        if IS_WINDOWS:
+            sec_status = "ok"
+            sec_detail = "secrets.json present (protected by Windows user-profile ACL)"
+        else:
+            mode = SECRETS_PATH.stat().st_mode & 0o777
+            sec_status = "ok" if mode == 0o600 else "warn"
+            sec_detail = f"secrets.json mode={oct(mode)} (expected 0o600)"
     checks.append({
         "name": "Config & Secrets Storage",
         "status": sec_status,
@@ -1215,7 +1230,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--data-dir", default="")
     parser.parse_known_args()
-    os.umask(0o077)
+    try:
+        os.umask(0o077)
+    except OSError:
+        pass
     try:
         sync_plugin_rules(read_config())
     except Exception:

@@ -6,25 +6,25 @@ State directory: ~/.cache/subagent-hub/
 
 from __future__ import annotations
 
-import errno
-import fcntl
 import json
 import os
 import re
-import signal
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-CACHE_DIR = Path(
-    os.environ.get("SUBAGENT_HUB_CACHE_DIR")
-    or (Path.home() / ".cache" / "subagent-hub")
-).expanduser()
-CONFIG_DIR = Path(
-    os.environ.get("SUBAGENT_HUB_CONFIG_DIR")
-    or (Path.home() / ".config" / "subagent-hub")
-).expanduser()
+from platform_utils import (
+    atomic_replace,
+    default_cache_dir,
+    default_config_dir,
+    exclusive_file_lock,
+    is_pgid_alive,
+    is_pid_alive,
+)
+
+CACHE_DIR = default_cache_dir()
+CONFIG_DIR = default_config_dir()
 CHAT_HISTORY_DIR = CONFIG_DIR / "chat_history"
 LOGS_DIR = CACHE_DIR / "logs"
 STATE_PATH = CACHE_DIR / "state.json"
@@ -102,11 +102,18 @@ def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".tmp.{os.getpid()}.{uuid.uuid4().hex[:6]}")
     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-    with tmp.open("w", encoding="utf-8") as fh:
-        fh.write(payload)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        atomic_replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 _HISTORY_KEYS = (
@@ -168,29 +175,25 @@ def save_chat_history_job(job: dict[str, Any] | None) -> None:
     CHAT_HISTORY_DIR.mkdir(parents=True, exist_ok=True)
     hpath = CHAT_HISTORY_DIR / f"{cid}.json"
     hlock = CHAT_HISTORY_DIR / f"{cid}.lock"
-    with hlock.open("a+", encoding="utf-8") as lfh:
-        fcntl.flock(lfh.fileno(), fcntl.LOCK_EX)
-        try:
-            data: dict[str, Any] = {"conversation_id": cid, "updated_at": time.time(), "jobs": {}}
-            if hpath.is_file():
-                try:
-                    loaded = json.loads(hpath.read_text(encoding="utf-8"))
-                    if isinstance(loaded, dict) and isinstance(loaded.get("jobs"), dict):
-                        data["jobs"] = loaded["jobs"]
-                except Exception:
-                    pass
-            data["jobs"][jid] = _compact_history_record(job)
-            if len(data["jobs"]) > MAX_CHAT_HISTORY_JOBS:
-                ordered = sorted(
-                    data["jobs"].items(),
-                    key=lambda kv: float((kv[1] or {}).get("started_at") or 0.0),
-                )
-                for old_id, _ in ordered[: len(data["jobs"]) - MAX_CHAT_HISTORY_JOBS]:
-                    data["jobs"].pop(old_id, None)
-            data["updated_at"] = time.time()
-            _atomic_write_json(hpath, data)
-        finally:
-            fcntl.flock(lfh.fileno(), fcntl.LOCK_UN)
+    with exclusive_file_lock(hlock):
+        data: dict[str, Any] = {"conversation_id": cid, "updated_at": time.time(), "jobs": {}}
+        if hpath.is_file():
+            try:
+                loaded = json.loads(hpath.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and isinstance(loaded.get("jobs"), dict):
+                    data["jobs"] = loaded["jobs"]
+            except Exception:
+                pass
+        data["jobs"][jid] = _compact_history_record(job)
+        if len(data["jobs"]) > MAX_CHAT_HISTORY_JOBS:
+            ordered = sorted(
+                data["jobs"].items(),
+                key=lambda kv: float((kv[1] or {}).get("started_at") or 0.0),
+            )
+            for old_id, _ in ordered[: len(data["jobs"]) - MAX_CHAT_HISTORY_JOBS]:
+                data["jobs"].pop(old_id, None)
+        data["updated_at"] = time.time()
+        _atomic_write_json(hpath, data)
 
 
 def backfill_chat_history_from_state() -> int:
@@ -221,45 +224,13 @@ def _prune_old_jobs(state: dict[str, Any]) -> None:
 
 def mutate_state(mutator: Callable[[dict[str, Any]], Any]) -> tuple[dict[str, Any], Any]:
     ensure_cache_dirs()
-    with LOCK_PATH.open("a+", encoding="utf-8") as lfh:
-        fcntl.flock(lfh.fileno(), fcntl.LOCK_EX)
-        try:
-            state = read_state()
-            result = mutator(state)
-            _prune_old_jobs(state)
-            state["updated_at"] = time.time()
-            _atomic_write_json(STATE_PATH, state)
-            return state, result
-        finally:
-            fcntl.flock(lfh.fileno(), fcntl.LOCK_UN)
-
-
-def is_pid_alive(pid: int | None) -> bool:
-    if not isinstance(pid, int) or pid <= 1:
-        return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError as exc:
-        return exc.errno == errno.EPERM
-
-
-def is_pgid_alive(pgid: int | None) -> bool:
-    if not isinstance(pgid, int) or pgid <= 1:
-        return False
-    try:
-        os.killpg(pgid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError as exc:
-        return exc.errno == errno.EPERM
+    with exclusive_file_lock(LOCK_PATH):
+        state = read_state()
+        result = mutator(state)
+        _prune_old_jobs(state)
+        state["updated_at"] = time.time()
+        _atomic_write_json(STATE_PATH, state)
+        return state, result
 
 
 def is_job_process_alive(job: dict[str, Any]) -> bool:

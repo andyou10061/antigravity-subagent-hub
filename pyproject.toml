@@ -1,7 +1,7 @@
 [project]
 name = "antigravity-subagent-hub"
-version = "1.0.0"
-description = "Multi-vendor external sub-agent hub plugin for Google Antigravity (Linux & macOS)"
+version = "1.1.0"
+description = "Multi-vendor external sub-agent hub plugin for Google Antigravity (Linux, macOS & Windows)"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"

@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import signal
 import subprocess
 import time
 import uuid
@@ -23,6 +22,13 @@ from pathlib import Path
 from typing import Any
 
 from config_store import _normalize_policy, get_provider_secret, read_config
+from platform_utils import (
+    IS_WINDOWS,
+    prepare_exec_command,
+    subprocess_group_kwargs,
+    subprocess_no_window_kwargs,
+    terminate_process_tree_async,
+)
 from providers import (
     QODER_MODEL_ALIASES,
     build_subprocess_invocation,
@@ -45,6 +51,7 @@ from state_store import (
     format_elapsed,
     is_job_process_alive,
     is_pgid_alive,
+    is_pid_alive,
     mutate_state,
     paths_overlap,
     read_state,
@@ -268,17 +275,19 @@ def _snapshot(abs_cwd: str, mode: str, paths: list[str]):
     snap: dict[str, Any] = {}
     try:
         top = subprocess.run(
-            ["git", "-C", abs_cwd, "rev-parse", "--show-toplevel"],
+            ["git", "-c", "core.quotepath=false", "-C", abs_cwd, "rev-parse", "--show-toplevel"],
             capture_output=True,
             timeout=4,
             check=True,
+            **subprocess_no_window_kwargs(),
         )
-        git_root = Path(os.fsdecode(top.stdout.rstrip(b"\n"))).resolve()
+        git_root = Path(os.fsdecode(top.stdout.rstrip(b"\r\n"))).resolve()
         status = subprocess.run(
-            ["git", "-C", str(git_root), "status", "--porcelain=v1", "-z", "--no-renames", "-uall"],
+            ["git", "-c", "core.quotepath=false", "-C", str(git_root), "status", "--porcelain=v1", "-z", "--no-renames", "-uall"],
             capture_output=True,
             timeout=5,
             check=True,
+            **subprocess_no_window_kwargs(),
         )
         for record in status.stdout.split(b"\0"):
             if len(record) < 4:
@@ -814,16 +823,17 @@ class HubManager:
                 "log_path": str(log_path),
             }
 
+        exec_cmd = prepare_exec_command(cmd)
         try:
             proc = await asyncio.create_subprocess_exec(
-                *cmd,
+                *exec_cmd,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=exec_cwd,
                 env=env,
-                start_new_session=True,
                 limit=STREAM_BUFFER_LIMIT,
+                **subprocess_group_kwargs(),
             )
         except Exception as exc:
             if wt_session is not None:
@@ -840,10 +850,13 @@ class HubManager:
             mutate_state(_fail_reserved)
             return {"ok": False, "job_id": job_id, "profile": profile_id, "error": err_msg}
 
-        try:
-            pgid = os.getpgid(proc.pid)
-        except Exception:
+        if IS_WINDOWS:
             pgid = proc.pid
+        else:
+            try:
+                pgid = os.getpgid(proc.pid)
+            except Exception:
+                pgid = proc.pid
 
         def _attach_pid(st: dict[str, Any]) -> None:
             j = st["jobs"].get(job_id)
@@ -1356,38 +1369,15 @@ class HubManager:
         pgid: int | None,
         proc: asyncio.subprocess.Process | None = None,
         grace_sec: float = 3.0,
+        pid: int | None = None,
     ) -> str:
-        if not pgid or pgid <= 0:
-            return "none"
-        try:
-            os.killpg(pgid, signal.SIGTERM)
-        except ProcessLookupError:
-            return "already_exited"
-        except PermissionError:
-            return "permission_denied"
-
-        deadline = time.monotonic() + grace_sec
-        while time.monotonic() < deadline:
-            if (proc is not None and proc.returncode is not None and not is_pgid_alive(pgid)) or (
-                proc is None and not is_pgid_alive(pgid)
-            ):
-                return "SIGTERM"
-            await asyncio.sleep(0.1)
-
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-            sig_used = "SIGKILL"
-        except ProcessLookupError:
-            sig_used = "SIGTERM"
-        except PermissionError:
-            return "permission_denied"
-
-        if proc is not None:
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=2.0)
-            except Exception:
-                pass
-        return sig_used
+        eff_pid = pid or (proc.pid if proc is not None else None) or (pgid if IS_WINDOWS else None)
+        return await terminate_process_tree_async(
+            pid=eff_pid,
+            pgid=pgid,
+            proc=proc,
+            grace_sec=grace_sec,
+        )
 
     def _format_job_view(
         self,
@@ -1602,6 +1592,13 @@ class HubManager:
 
         if handle and handle.watcher_task and proc is None:
             handle.watcher_task.cancel()
-        sig_used = await self._terminate_pgid_async(pgid, proc, grace_sec=3.0) if pgid else "task_cancel"
-        still_alive = is_pgid_alive(pgid) if pgid else False
+        pid = job.get("pid")
+        sig_used = (
+            await self._terminate_pgid_async(pgid, proc, grace_sec=3.0, pid=pid)
+            if (pgid or pid)
+            else "task_cancel"
+        )
+        still_alive = (
+            is_pid_alive(pid) if IS_WINDOWS else (is_pgid_alive(pgid) or is_pid_alive(pid))
+        )
         return {"ok": not still_alive, "job_id": job_id, "status": "canceled", "signal_sent": sig_used}

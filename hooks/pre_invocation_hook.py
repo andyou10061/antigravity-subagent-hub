@@ -6,12 +6,79 @@ import re
 import sys
 import time
 
-CONFIG_PATH = os.path.expanduser(
-    os.environ.get("SUBAGENT_HUB_CONFIG_DIR", "~/.config/subagent-hub") + "/config.json"
-)
-STATE_PATH = os.path.expanduser(
-    os.environ.get("SUBAGENT_HUB_CACHE_DIR", "~/.cache/subagent-hub") + "/state.json"
-)
+IS_WINDOWS = os.name == "nt"
+
+
+def _default_config_dir():
+    env_dir = os.environ.get("SUBAGENT_HUB_CONFIG_DIR")
+    if env_dir:
+        return os.path.expanduser(env_dir)
+    if IS_WINDOWS:
+        base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming")
+        return os.path.join(base, "subagent-hub")
+    return os.path.expanduser("~/.config/subagent-hub")
+
+
+def _default_cache_dir():
+    env_dir = os.environ.get("SUBAGENT_HUB_CACHE_DIR")
+    if env_dir:
+        return os.path.expanduser(env_dir)
+    if IS_WINDOWS:
+        base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        return os.path.join(base, "subagent-hub")
+    return os.path.expanduser("~/.cache/subagent-hub")
+
+
+CONFIG_PATH = os.path.join(_default_config_dir(), "config.json")
+STATE_PATH = os.path.join(_default_cache_dir(), "state.json")
+
+
+def _is_pid_alive(pid):
+    if not isinstance(pid, int) or pid <= 1:
+        return False
+    if IS_WINDOWS:
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k32.OpenProcess.restype = wintypes.HANDLE
+            k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+            k32.GetExitCodeProcess.restype = wintypes.BOOL
+            k32.CloseHandle.argtypes = [wintypes.HANDLE]
+            k32.CloseHandle.restype = wintypes.BOOL
+
+            handle = k32.OpenProcess(0x1000 | 0x00100000, False, pid)
+            if not handle:
+                return ctypes.get_last_error() == 5
+            try:
+                code = wintypes.DWORD(0)
+                if not k32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                    return False
+                return code.value == 259  # STILL_ACTIVE
+            finally:
+                k32.CloseHandle(handle)
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _is_broad_root(path_str):
+    if not path_str:
+        return True
+    rp = os.path.realpath(path_str)
+    home = os.path.realpath(os.path.expanduser("~"))
+    if os.path.normcase(rp) == os.path.normcase(home):
+        return True
+    # Reject filesystem roots ("/", "C:\\", "\\\\server\\share\\")
+    return os.path.dirname(rp) == rp
 
 
 def _load_hub_summary():
@@ -57,9 +124,9 @@ def route(data):
     mode, def_w, max_c, iso, enabled = _load_hub_summary()
 
     roots = [
-        os.path.realpath(p)
+        os.path.normcase(os.path.realpath(p))
         for p in (data.get("workspacePaths") or [data.get("cwd")])
-        if p and p not in ("/", os.path.expanduser("~"))
+        if p and not _is_broad_root(p)
     ]
     running = []
     try:
@@ -75,16 +142,15 @@ def route(data):
                 jcwd = j.get("cwd") or ""
                 if not jcwd:
                     continue
+                jcwd_norm = os.path.normcase(os.path.realpath(jcwd))
                 try:
-                    if not any(os.path.commonpath((p, jcwd)) == p for p in roots):
+                    if not any(os.path.commonpath((p, jcwd_norm)) == p for p in roots):
                         continue
                 except ValueError:
                     continue
             pid = j.get("pid")
             if pid:
-                try:
-                    os.kill(pid, 0)
-                except OSError:
+                if not _is_pid_alive(pid):
                     continue
             elif time.time() - float(j.get("started_at") or 0) > 15:
                 continue
@@ -146,6 +212,12 @@ def route(data):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(route(json.load(sys.stdin)), ensure_ascii=False))
+        raw_in = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+        out = json.dumps(route(json.loads(raw_in)), ensure_ascii=False)
     except Exception:
-        print("{}")
+        out = "{}"
+    try:
+        sys.stdout.buffer.write((out + "\n").encode("utf-8"))
+        sys.stdout.buffer.flush()
+    except Exception:
+        print(out)

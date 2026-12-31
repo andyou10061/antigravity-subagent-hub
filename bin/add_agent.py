@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -33,6 +32,14 @@ from config_store import (  # noqa: E402
     normalize_custom_provider,
     read_config,
 )
+from platform_utils import (  # noqa: E402
+    extra_bin_dirs,
+    find_executable_in_dir,
+    prepare_exec_command,
+    resolve_explicit_binary,
+    split_cli_args,
+    subprocess_no_window_kwargs,
+)
 from providers import PROVIDERS, probe_provider  # noqa: E402
 
 
@@ -42,13 +49,15 @@ def _resolve_cli(binary: str) -> str | None:
         return None
     exp = os.path.expanduser(b)
     if os.path.sep in exp or (os.path.altsep and os.path.altsep in exp):
-        if os.path.isfile(exp) and os.access(exp, os.X_OK):
-            return exp
-        return None
-    local_cand = Path.home() / ".local" / "bin" / exp
-    if local_cand.is_file() and os.access(local_cand, os.X_OK):
-        return str(local_cand)
-    return shutil.which(exp)
+        return resolve_explicit_binary(exp)
+    found = shutil.which(exp)
+    if found:
+        return found
+    for d in extra_bin_dirs():
+        hit = find_executable_in_dir(d, exp)
+        if hit:
+            return hit
+    return None
 
 
 def _sniff_cli_defaults(binary_path: str) -> dict[str, Any]:
@@ -61,10 +70,13 @@ def _sniff_cli_defaults(binary_path: str) -> dict[str, Any]:
     }
     try:
         proc = subprocess.run(
-            [binary_path, "--help"],
+            prepare_exec_command([binary_path, "--help"]),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=3.5,
+            **subprocess_no_window_kwargs(),
         )
         help_txt = ((proc.stdout or "") + "\n" + (proc.stderr or "")).lower()
     except Exception:
@@ -233,7 +245,7 @@ def main() -> int:
         }
 
     try:
-        shlex.split(info["args_template"])
+        split_cli_args(info["args_template"])
     except ValueError as exc:
         print(f"参数模板语法错误: {exc}", file=sys.stderr)
         return 1

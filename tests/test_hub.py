@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated unit & integration tests for Antigravity SubAgent Hub (Linux & macOS)."""
+"""Automated unit & integration tests for Antigravity SubAgent Hub (Linux, macOS & Windows)."""
 
 from __future__ import annotations
 
@@ -28,14 +28,18 @@ class SubAgentHubTestCase(unittest.TestCase):
         os.environ["SUBAGENT_HUB_CACHE_DIR"] = str(self.cache_dir)
 
         import importlib
+        import platform_utils
         import config_store
         import state_store
+        import worktree
         import providers
         import manager
         import hub_server
 
+        importlib.reload(platform_utils)
         importlib.reload(config_store)
         importlib.reload(state_store)
+        importlib.reload(worktree)
         importlib.reload(providers)
         importlib.reload(manager)
         importlib.reload(hub_server)
@@ -57,10 +61,12 @@ class SubAgentHubTestCase(unittest.TestCase):
         self.assertFalse(cfg["capsule"]["show_tokens"])
 
     def test_custom_provider_crud_and_codex_toml_escaping(self) -> None:
+        sample_bin = sys.executable
+        sample_cwd = str(self.cfg_dir)
         res = asyncio.run(
             self.hub_server.hub_save_custom_provider(
                 name='My "Quoted" Agent',
-                binary="/bin/echo",
+                binary=sample_bin,
                 args_template="--cwd {cwd} {prompt}",
                 model_flag="--model",
                 default_models="m1, m2",
@@ -71,10 +77,10 @@ class SubAgentHubTestCase(unittest.TestCase):
         cid = res.structured_content["provider_id"]
         cfg = self.config_store.read_config()
         cmd, env, err = self.providers.build_subprocess_invocation(
-            cid, "m1", "default", "read", "hello world", "/tmp", cfg
+            cid, "m1", "default", "read", "hello world", sample_cwd, cfg
         )
         self.assertIsNone(err)
-        self.assertEqual(cmd, ["/bin/echo", "--model", "m1", "--cwd", "/tmp", "hello world"])
+        self.assertEqual(cmd, [sample_bin, "--model", "m1", "--cwd", sample_cwd, "hello world"])
         self.assertNotIn("AWS_SECRET_ACCESS_KEY", env)
 
         del_res = asyncio.run(self.hub_server.hub_delete_custom_provider(cid))
@@ -85,19 +91,26 @@ class SubAgentHubTestCase(unittest.TestCase):
         env = os.environ.copy()
         env["SUBAGENT_HUB_CONFIG_DIR"] = str(self.cfg_dir)
         env["SUBAGENT_HUB_CACHE_DIR"] = str(self.cache_dir)
+        env["PYTHONUTF8"] = "1"
         cli = [sys.executable, str(REPO_ROOT / "bin" / "add_agent.py")]
 
         add = subprocess.run(
-            [*cli, "/bin/echo", "--name", "Term Echo", "--args", "-n {prompt}", "--models", "e1"],
-            capture_output=True, text=True, env=env, timeout=10,
+            [*cli, sys.executable, "--name", "Term Echo", "--args", "-c {prompt}", "--models", "e1"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=15,
         )
         self.assertEqual(add.returncode, 0, add.stderr)
 
-        lst = subprocess.run([*cli, "--list"], capture_output=True, text=True, env=env, timeout=10)
+        lst = subprocess.run(
+            [*cli, "--list"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=15,
+        )
         self.assertEqual(lst.returncode, 0)
         self.assertIn("custom-term-echo", lst.stdout)
 
-        rem = subprocess.run([*cli, "--remove", "custom-term-echo"], capture_output=True, text=True, env=env, timeout=10)
+        rem = subprocess.run(
+            [*cli, "--remove", "custom-term-echo"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=15,
+        )
         self.assertEqual(rem.returncode, 0)
 
     def test_usage_harvesting_and_secret_redaction(self) -> None:

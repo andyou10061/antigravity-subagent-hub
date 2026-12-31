@@ -1,10 +1,10 @@
 # Antigravity SubAgent Hub
 
-> 面向 **Google Antigravity** 的多厂商外部子代理调度中心插件（支持 **Linux 与 macOS 通用**）。
+> 面向 **Google Antigravity** 的多厂商外部子代理调度中心插件（支持 **Linux、macOS 与 Windows**）。
 
 [English](./README.md) | 简体中文
 
-[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-blue)](#安装指南)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows%20(Beta)-blue)](#安装指南)
 [![Python](https://img.shields.io/badge/python-%3E%3D3.11-green)](#环境要求)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](./LICENSE)
 
@@ -24,7 +24,7 @@
     1. **终端一行命令快捷添加**：复制 `subagent-hub-add "<命令名>"`，自动读取 `--help` 识别调用参数，也可直接运行交互向导；
     2. **图形表单配置**：基础仅需填名称 + 命令名，高级参数按需展开。
 - **内置 `cc-switch` 级 API 配置库 + 官方浏览器登录**
-  - 每个 CLI Agent 均支持一键切换 **官方账号浏览器登录**（兼容 Linux `xdg-open`/主流终端 与 macOS `open`/`Terminal.app`）或 **API 方案切换**。
+  - 每个 CLI Agent 均支持一键切换 **官方账号浏览器登录**（兼容 Linux `xdg-open`/主流终端、macOS `open`/`Terminal.app` 与 Windows Terminal / PowerShell / CMD）或 **API 方案切换**。
   - 内置 17 个国内外官方/聚合与本地预设（OpenAI、Anthropic、Google Gemini、OpenRouter、OpenCode Zen、xAI、DeepSeek、百度千帆、阿里云百炼、智谱 GLM、Moonshot Kimi、MiniMax、火山方舟、硅基流动、Ollama、LM Studio 及自定义中转站）。
 - **对话级常驻实时胶囊（支持取消 / 清空 / 样式自定义）**
   - 严格按对话 ID 隔离：仅在开启过子代理的对话标题栏显示，切换其他对话自动隐藏，切回原对话立即恢复。
@@ -74,7 +74,7 @@
 
 ## 环境要求
 
-- **操作系统**：Linux 或 macOS（Windows 原生支持计划在 v1.1+ 适配）
+- **操作系统**：Linux、macOS 或 Windows 10/11（**Windows Beta** — 已通过 GitHub Actions `windows-latest` 真实 Windows 环境自动化 CI 验证，欢迎提交桌面端胶囊与各厂商 CLI 实测反馈）
 - **Python**：`>= 3.11`
 - **Node.js**：`>= 22`（Antigravity sidecar 对话胶囊依赖内置 WebSocket）
 - **Git**：推荐安装（用于文件改动审计与 Git Worktree 隔离写入）
@@ -82,6 +82,8 @@
 ---
 
 ## 安装指南
+
+### Linux & macOS
 
 ```bash
 git clone https://github.com/andyou10061/antigravity-subagent-hub.git
@@ -95,6 +97,16 @@ cd antigravity-subagent-hub
 ./install.sh --with-hud
 ```
 
+### Windows (PowerShell 5.1+ / 7+)
+
+```powershell
+git clone https://github.com/andyou10061/antigravity-subagent-hub.git
+cd antigravity-subagent-hub
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+> **Windows 目录说明**：配置、密钥与对话历史默认存于 `%APPDATA%\subagent-hub`，运行态状态/日志/临时 Worktree 默认存于 `%LOCALAPPDATA%\subagent-hub`（可用 `SUBAGENT_HUB_CONFIG_DIR` / `SUBAGENT_HUB_CACHE_DIR` 覆盖）。
+
 安装完成后：
 1. 打开 **Google Antigravity** → **Plugins Manager** → 启用 **SubAgent Hub**。
 2. 点击左侧边栏 **SubAgent Hub** 打开配置中心。
@@ -102,6 +114,7 @@ cd antigravity-subagent-hub
 
 ### 终端快速添加自定义 Agent
 
+Linux / macOS：
 ```bash
 # 自动识别 --help 参数并注册（例如 pi）：
 ~/.gemini/config/plugins/subagent-hub/bin/subagent-hub-add "pi"
@@ -114,13 +127,26 @@ cd antigravity-subagent-hub
 ~/.gemini/config/plugins/subagent-hub/bin/subagent-hub-add --remove <id>
 ```
 
+Windows（PowerShell / CMD）：
+```powershell
+& "$env:USERPROFILE\.gemini\config\plugins\subagent-hub\bin\subagent-hub-add.cmd" "pi"
+& "$env:USERPROFILE\.gemini\config\plugins\subagent-hub\bin\subagent-hub-add.cmd" --list
+```
+
 ---
 
 ## 卸载
 
+Linux / macOS：
 ```bash
 ./uninstall.sh          # 仅移除插件（保留 ~/.config/subagent-hub 中的配置与密钥）
 ./uninstall.sh --purge  # 彻底移除插件及所有本地配置、密钥、历史记录与缓存
+```
+
+Windows（PowerShell）：
+```powershell
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1         # 仅移除插件（保留配置与密钥）
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -Purge  # 彻底移除插件及 %APPDATA%/%LOCALAPPDATA% 数据
 ```
 
 ---

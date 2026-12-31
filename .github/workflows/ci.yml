@@ -1,0 +1,95 @@
+name: Cross-Platform CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: ${{ matrix.os }} (Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.11", "3.12"]
+        exclude:
+          - os: macos-latest
+            python-version: "3.11"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+
+      - name: Run unit & cross-platform compatibility tests
+        env:
+          PYTHONUTF8: "1"
+        run: python -m unittest discover -s tests -v
+
+      - name: Syntax-check capsule sidecar & UI bundle
+        run: |
+          node --check sidecars/capsule/main.mjs
+          node --check sidecars/capsule/capsule.js
+
+      - name: Test Windows installer & uninstaller end-to-end
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tmpRoot = Join-Path $env:RUNNER_TEMP "agy-hub-install-test"
+          $env:ANTIGRAVITY_PLUGINS_DIR = Join-Path $tmpRoot "plugins"
+          $env:SUBAGENT_HUB_CONFIG_DIR = Join-Path $tmpRoot "cfg"
+          $env:SUBAGENT_HUB_CACHE_DIR = Join-Path $tmpRoot "cache"
+
+          # Run with Windows PowerShell 5.1 (default on Windows 10/11) to guarantee PS 5.1 compatibility
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+
+          $target = Join-Path $env:ANTIGRAVITY_PLUGINS_DIR "subagent-hub"
+          if (-not (Test-Path (Join-Path $target ".venv\Scripts\python.exe"))) {
+            throw "Expected isolated venv python.exe missing"
+          }
+
+          # Verify generated mcp_config.json and hooks.json are valid UTF-8 (no BOM) JSON with real paths
+          & (Join-Path $target ".venv\Scripts\python.exe") -c "import json, pathlib; t = pathlib.Path(r'$target'); raw_m = (t / 'mcp_config.json').read_bytes(); raw_h = (t / 'hooks.json').read_bytes(); assert not raw_m.startswith(b'\xef\xbb\xbf') and not raw_h.startswith(b'\xef\xbb\xbf'), 'BOM found'; m = json.loads(raw_m.decode('utf-8'))['mcpServers']['hub']; assert pathlib.Path(m['command']).is_file() and pathlib.Path(m['args'][1]).is_file(), m; h = json.loads(raw_h.decode('utf-8'))['subagent-hub-router']; assert isinstance(h['PreInvocation'], list) and len(h['PreInvocation']) == 1 and isinstance(h['PreToolUse'], list) and len(h['PreToolUse']) == 1, h; print('Generated Windows mcp_config.json & hooks.json verified OK')"
+
+          # Verify Windows CLI wrapper bin\subagent-hub-add.cmd
+          & (Join-Path $target "bin\subagent-hub-add.cmd") --list
+
+          # Verify hub_server imports cleanly in the installed venv
+          & (Join-Path $target ".venv\Scripts\python.exe") -c "import sys; sys.path.insert(0, r'$target\server'); import hub_server; print('hub_server import OK')"
+
+          # Verify uninstall.ps1 with -Purge on PowerShell 5.1
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1 -Purge
+          if (Test-Path $target) { throw "Plugin directory was not removed by uninstall.ps1" }
+          if (Test-Path $env:SUBAGENT_HUB_CONFIG_DIR) { throw "Config dir not removed by -Purge" }
+          if (Test-Path $env:SUBAGENT_HUB_CACHE_DIR) { throw "Cache dir not removed by -Purge" }
+
+      - name: Test Linux/macOS installer & uninstaller end-to-end
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          TMP_ROOT="$(mktemp -d)"
+          export ANTIGRAVITY_PLUGINS_DIR="$TMP_ROOT/plugins"
+          export SUBAGENT_HUB_CONFIG_DIR="$TMP_ROOT/cfg"
+          export SUBAGENT_HUB_CACHE_DIR="$TMP_ROOT/cache"
+          ./install.sh
+          test -x "$ANTIGRAVITY_PLUGINS_DIR/subagent-hub/.venv/bin/python"
+          "$ANTIGRAVITY_PLUGINS_DIR/subagent-hub/bin/subagent-hub-add" --list
+          ./uninstall.sh --purge
+          test ! -d "$ANTIGRAVITY_PLUGINS_DIR/subagent-hub"
+          rm -rf "$TMP_ROOT"

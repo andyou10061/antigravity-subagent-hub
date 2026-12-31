@@ -54,6 +54,12 @@ def attach(payload):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(attach(json.load(sys.stdin)), ensure_ascii=False))
-    except (ValueError, TypeError, AttributeError):
-        print("{}")
+        raw_in = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+        out = json.dumps(attach(json.loads(raw_in)), ensure_ascii=False)
+    except Exception:
+        out = "{}"
+    try:
+        sys.stdout.buffer.write((out + "\n").encode("utf-8"))
+        sys.stdout.buffer.flush()
+    except Exception:
+        print(out)

@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -5,20 +6,33 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const CAPSULE_VERSION = 4;
 const home = homedir();
+const isWin = process.platform === 'win32';
 
 function resolvePortFile() {
   if (process.platform === 'darwin') {
     return join(home, 'Library', 'Application Support', 'Antigravity', 'DevToolsActivePort');
   }
-  if (process.platform === 'win32') {
+  if (isWin) {
     return join(process.env.APPDATA || join(home, 'AppData', 'Roaming'), 'Antigravity', 'DevToolsActivePort');
   }
   return join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'Antigravity', 'DevToolsActivePort');
 }
 
+function defaultCacheDir() {
+  if (process.env.SUBAGENT_HUB_CACHE_DIR) return process.env.SUBAGENT_HUB_CACHE_DIR;
+  if (isWin) return join(process.env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'subagent-hub');
+  return join(home, '.cache', 'subagent-hub');
+}
+
+function defaultConfigDir() {
+  if (process.env.SUBAGENT_HUB_CONFIG_DIR) return process.env.SUBAGENT_HUB_CONFIG_DIR;
+  if (isWin) return join(process.env.APPDATA || join(home, 'AppData', 'Roaming'), 'subagent-hub');
+  return join(home, '.config', 'subagent-hub');
+}
+
 const portFile = resolvePortFile();
-const cacheDir = process.env.SUBAGENT_HUB_CACHE_DIR || join(home, '.cache', 'subagent-hub');
-const configDir = process.env.SUBAGENT_HUB_CONFIG_DIR || join(home, '.config', 'subagent-hub');
+const cacheDir = defaultCacheDir();
+const configDir = defaultConfigDir();
 const statePath = join(cacheDir, 'state.json');
 const configPath = join(configDir, 'config.json');
 const historyDir = join(configDir, 'chat_history');
@@ -181,7 +195,11 @@ async function snapshot(lingerSec) {
     if (!isLive) return 'failed';
     if (j.execution_kind === 'http') {
       if (j.owner_pid ? alive(j.owner_pid) : now - (j.started_at || 0) < 15) return 'running';
-    } else if (j.pid ? alive(j.pid) || alive(-j.pgid) : now - (j.started_at || 0) < 10) {
+    } else if (
+      j.pid
+        ? alive(j.pid) || (!isWin && Number.isSafeInteger(j.pgid) && j.pgid > 1 && alive(-j.pgid))
+        : now - (j.started_at || 0) < 10
+    ) {
       return 'running';
     }
     if (!lost.has(j.job_id)) lost.set(j.job_id, now);
@@ -360,7 +378,35 @@ function desktopTarget(target, port) {
 async function atomicWriteJson(fpath, obj) {
   const tmp = `${fpath}.tmp.${process.pid}.${Math.random().toString(16).slice(2, 8)}`;
   await writeFile(tmp, JSON.stringify(obj), 'utf8');
-  await rename(tmp, fpath);
+  const maxAttempts = isWin ? 12 : 1;
+  let lastErr = null;
+  for (let i = 0; i < maxAttempts; i++) {
+    try {
+      await rename(tmp, fpath);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (!isWin || !['EPERM', 'EACCES', 'EBUSY'].includes(err?.code) || i + 1 >= maxAttempts) break;
+      await delay(20 * (i + 1));
+    }
+  }
+  await unlink(tmp).catch(() => {});
+  throw lastErr;
+}
+
+function killJobProcessTree(pid, pgid) {
+  if (isWin) {
+    if (pid > 1) {
+      try {
+        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+      } catch {}
+    }
+    return;
+  }
+  try {
+    if (pgid > 1) process.kill(-pgid, 'SIGTERM');
+    else if (pid > 1) process.kill(pid, 'SIGTERM');
+  } catch {}
 }
 
 async function handleCapsuleActions(actions, chatId) {
@@ -375,10 +421,7 @@ async function handleCapsuleActions(actions, chatId) {
         if (job && job.conversation_id === chatId && job.status === 'running') {
           const pgid = Number(job.pgid || 0);
           const pid = Number(job.pid || 0);
-          try {
-            if (pgid > 1 && process.platform !== 'win32') process.kill(-pgid, 'SIGTERM');
-            else if (pid > 1) process.kill(pid, 'SIGTERM');
-          } catch {}
+          killJobProcessTree(pid, pgid);
           job.status = 'canceled';
           job.ended_at = Date.now() / 1000;
           job.error = 'Canceled from capsule';

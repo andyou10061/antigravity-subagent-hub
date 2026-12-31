@@ -1,28 +1,33 @@
 #!/usr/bin/env python3
-"""Official browser OAuth login launcher for CLI Agents on Linux.
+"""Official browser OAuth login launcher for CLI Agents (Linux, macOS & Windows).
 
 Strategy:
-1. For CLIs with non-interactive URL/device-auth login (e.g. `codex login`, `qoderclicn login`),
-   launch in a real PTY, capture any printed OAuth `https://...` URL and device code, and open
-   the URL in the user's default browser via `xdg-open` (keeping the callback listener alive!).
-2. If no URL appears within the short probe window (interactive TUI login like `claude` or `gemini`),
-   gracefully launch a desktop terminal (`gnome-terminal` / `kgx` / `kitty` / `x-terminal-emulator`)
-   running the exact login command so the user can finish login in 1 click without ever hanging.
+1. On POSIX (Linux/macOS), for CLIs with non-interactive URL/device-auth login (e.g. `codex login`,
+   `qoderclicn login`), launch in a real PTY, capture any printed OAuth `https://...` URL and device
+   code, and open the URL in the user's default browser while keeping the callback listener alive.
+2. For interactive TUI logins (or on Windows where POSIX PTY is unavailable), gracefully launch a
+   native desktop terminal (`wt.exe` / PowerShell / `cmd.exe` on Windows, `Terminal.app` on macOS,
+   or `gnome-terminal`/`kgx`/`kitty`/etc. on Linux) running the exact login command.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
-import pty
 import re
-import select
 import shlex
 import shutil
 import subprocess
 import sys
 import time
+import webbrowser
 from typing import Any
+
+from platform_utils import IS_WINDOWS, terminate_process_tree_sync
+
+if not IS_WINDOWS:
+    import pty
+    import select
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07")
 URL_RE = re.compile(r"https?://[^\s'\"<>)\]]+")
@@ -97,6 +102,15 @@ LOGIN_SPECS: dict[str, dict[str, Any]] = {
 
 
 def _open_url_in_browser(url: str) -> bool:
+    if IS_WINDOWS:
+        try:
+            os.startfile(url)  # type: ignore[attr-defined]
+            return True
+        except Exception:
+            try:
+                return bool(webbrowser.open(url))
+            except Exception:
+                return False
     opener = shutil.which("open") if sys.platform == "darwin" else shutil.which("xdg-open")
     if not opener:
         return False
@@ -113,7 +127,66 @@ def _open_url_in_browser(url: str) -> bool:
         return False
 
 
+def _ps_quote(arg: str) -> str:
+    return "'" + arg.replace("'", "''") + "'"
+
+
 def _launch_in_terminal(cmd: list[str], env: dict[str, str], title: str) -> tuple[bool, str]:
+    if IS_WINDOWS:
+        ps_bin = shutil.which("pwsh") or shutil.which("powershell")
+        new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+        if ps_bin:
+            invoke = "& " + _ps_quote(cmd[0]) + "".join(" " + _ps_quote(a) for a in cmd[1:])
+            ps_script = (
+                f"$Host.UI.RawUI.WindowTitle = {_ps_quote(title)}; "
+                f"{invoke}; "
+                "Write-Host ''; "
+                "Write-Host 'Login complete. Close this window and click Refresh in SubAgent Hub.'; "
+                "Read-Host 'Press Enter to close'"
+            )
+            wt = shutil.which("wt")
+            if wt:
+                try:
+                    subprocess.Popen(
+                        [wt, "--title", title, ps_bin, "-NoProfile", "-Command", ps_script],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        env=env,
+                    )
+                    return True, "Windows Terminal"
+                except Exception:
+                    pass
+            try:
+                subprocess.Popen(
+                    [ps_bin, "-NoProfile", "-Command", ps_script],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    env=env,
+                    creationflags=new_console,
+                )
+                return True, os.path.basename(ps_bin)
+            except Exception:
+                pass
+        comspec = os.environ.get("COMSPEC") or shutil.which("cmd")
+        if comspec:
+            try:
+                cmdline = subprocess.list2cmdline(cmd)
+                # Pass a raw command string on Windows to avoid double list2cmdline escaping
+                subprocess.Popen(
+                    f'"{comspec}" /k "{cmdline}"',
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    env=env,
+                    creationflags=new_console,
+                )
+                return True, "Command Prompt"
+            except Exception:
+                pass
+        return False, ""
+
     shell_cmd = " ".join(shlex.quote(c) for c in cmd)
     if sys.platform == "darwin":
         osa = shutil.which("osascript")
@@ -167,10 +240,7 @@ def _launch_in_terminal(cmd: list[str], env: dict[str, str], title: str) -> tupl
 def _cleanup_old_login(provider_id: str) -> None:
     prev = _ACTIVE_LOGIN_PROCS.pop(provider_id, None)
     if prev and prev.poll() is None:
-        try:
-            prev.terminate()
-        except Exception:
-            pass
+        terminate_process_tree_sync(prev.pid)
 
 
 def _start_login_sync(
@@ -196,7 +266,7 @@ def _start_login_sync(
     cmd = [binary, *(spec.get("args") or [])]
     hint_cmd = spec.get("command_hint") or " ".join(cmd)
 
-    if spec.get("mode") == "terminal":
+    if spec.get("mode") == "terminal" or IS_WINDOWS:
         launched, term = _launch_in_terminal(cmd, env, f"SubAgent Hub · {provider_id} 登录")
         if launched:
             return {
